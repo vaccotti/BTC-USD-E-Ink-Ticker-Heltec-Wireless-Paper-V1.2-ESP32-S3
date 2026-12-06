@@ -1,0 +1,10 @@
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/
+.idea/
+secrets.h
+*.elf
+*.bin
+*.map
+.DS_Store
