@@ -1,270 +1,119 @@
-/*
-  BTC/USD E-Ink Ticker for Heltec Wireless Paper V1.2 (ESP32-S3)
+# Ticker BTC/USD para Heltec Wireless Paper V1.2
 
-  - Fetches BTC price and 24h percentage change from Binance public API
-  - Displays price, percentage and trend arrow on an e-ink screen
-  - Uses NTP for local date & time
-  - Refreshes every 2 minutes
+Reloj de precio de Bitcoin en la pantalla e-ink de 2.13" (250×122) de la **Heltec Wireless Paper V1.2** (ESP32-S3). Cada ciclo consulta el precio, redibuja y entra en deep sleep unos 2 minutos. La imagen se queda en el panel sin alimentación. Si la red o la API fallan, sigue en pantalla el último precio y a qué hora se obtuvo.
 
-  Hardware:
-  - Heltec Wireless Paper V1.2 (ESP32-S3)
+La cabecera dice **BTC/USD**, pero la fuente principal es el par **Binance BTCUSDT** (Tether, no dólares). La línea de estado lo indica. Si Binance no responde, se usa Coinbase (BTC-USD) y, si tampoco, CoinGecko (USD).
 
-  This project is fully open-source.
-*/
+## Hardware
 
-#include <WiFi.h>
-#include <HTTPClient.h>
-#include <WiFiClientSecure.h>
-#include <time.h>
-#include <math.h>
-#include "heltec-eink-modules.h"
+- Placa: Heltec Wireless Paper **V1.2**
+- MCU: ESP32-S3, 8 MB de flash
+- Pantalla: e-ink monocromo 2.13", área útil 250×122 px en horizontal
+- Clase de la librería: `EInkDisplay_WirelessPaperV1_2` (heltec-eink-modules)
+- Zona horaria fija: **UTC-3**, sin horario de verano
 
-EInkDisplay_WirelessPaperV1_2 display;
+La orientación es la del sketch original (`setRotation(1)`): el lado largo abajo, cabecera negra con BTC/USD y la hora, precio grande, porcentaje con chevron y el pie «Don't trust, verify».
 
-/* ===================== USER CONFIG ===================== */
+## Qué se ve en pantalla
 
-// WiFi credentials (REPLACE WITH YOUR OWN)
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
+- Precio en dólares enteros con separador de miles (`$45,266`, `$100,000`). El tamaño de letra baja de 4 a 3 (o a 2) para que un precio de 6 dígitos y el porcentaje quepan en los 250 px.
+- Porcentaje de 24 h con chevron. En Binance es `priceChangePercent`. En Coinbase se calcula con el último trade contra la apertura de 24 h. En CoinGecko es `usd_24h_change`.
+- Reloj y fecha en UTC-3, también cuando el precio no se pudo actualizar.
+- Línea de estado:
+  - `Binance BTCUSDT`, `Coinbase BTC-USD` o `CoinGecko USD` si el dato es de este ciclo
+  - `(TLS)` si hubo que saltarse la verificación del certificado
+  - `sin Wi-Fi`, `HTTP 503` o `sin respuesta` si falló
+  - `dato de HH:MM` con la hora del último precio bueno (memoria RTC)
 
-// Binance public API endpoint
-const char* BINANCE_URL =
-  "https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCUSDT";
+## Wi-Fi
 
-// Timezone (UTC-3 example)
-static const long GMT_OFFSET_SEC = -3L * 3600L;
-static const int  DST_OFFSET_SEC = 0;
+En la carpeta del sketch:
 
-/* ====================================================== */
+```bash
+cp btc_usd_ticker/secrets.example.h btc_usd_ticker/secrets.h
+```
 
-// Cached data
-float  lastPrice = NAN;
-float  lastPct   = NAN;
-String lastTime  = "--:--";
-String lastDate  = "--/--/----";
-int    lastNetCode = 0;
+Editar `WIFI_SSID` y `WIFI_PASS` en `secrets.h`. Ese archivo está en `.gitignore`. Si no existe, el firmware compila con los valores de ejemplo y la pantalla muestra `sin Wi-Fi`.
 
-/* ---------- Minimal JSON string extraction ---------- */
-bool extractField(const String& json, const char* key, String& out) {
-  String p = "\""; p += key; p += "\":\"";
-  int i = json.indexOf(p);
-  if (i < 0) return false;
-  int s = i + p.length();
-  int e = json.indexOf("\"", s);
-  if (e < 0) return false;
-  out = json.substring(s, e);
-  return true;
-}
+## Arduino IDE
 
-/* ---------- Fetch BTC price and 24h change ---------- */
-bool fetchBTC(float& price, float& pct, int& codeOut) {
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(15000);
+1. Archivo → Preferencias → «Gestor de URLs Adicionales de Tarjetas»:
 
-  HTTPClient http;
-  http.setTimeout(15000);
+   `https://github.com/Heltec-Aaron-Lee/WiFi_Kit_series/releases/latest/download/package_heltec_esp32_index.json`
 
-  if (!http.begin(client, BINANCE_URL)) {
-    codeOut = -1;
-    return false;
-  }
+2. Herramientas → Placa → Gestor de placas. Instalar **Heltec ESP32 Series Dev-boards**.
+3. Elegir la placa **Heltec Wireless Paper** (buscar «paper»). El variant de esa placa define `WIRELESS_PAPER`, que la librería necesita para los pines y para `Platform::prepareToSleep()`.
+4. Gestor de librerías:
+   - **heltec-eink-modules** de Todd Herbert, versión **4.6.x** (probada: 4.6.0)
+   - **ArduinoJson** de Benoit Blanchon, versión **7.x**
+5. Abrir `btc_usd_ticker/btc_usd_ticker.ino`. La carpeta tiene que llamarse igual que el `.ino`.
+6. Crear `secrets.h` como arriba. Elegir el puerto y pulsar Subir.
 
-  int code = http.GET();
-  codeOut = code;
+Si el puerto no aparece o la subida falla: mantener **PRG**, pulsar **RST** y soltar **PRG** para entrar en modo descarga.
 
-  if (code != 200) {
-    http.end();
-    return false;
-  }
+## PlatformIO
 
-  String payload = http.getString();
-  http.end();
+Desde la raíz del repositorio:
 
-  String p, c;
-  if (!extractField(payload, "lastPrice", p)) return false;
-  if (!extractField(payload, "priceChangePercent", c)) return false;
+```bash
+pio run -e wireless-paper
+pio run -e wireless-paper -t upload
+pio device monitor -b 115200
+```
 
-  price = p.toFloat();
-  pct   = c.toFloat();
-  return true;
-}
+`platformio.ini` fija `espressif32@9.0.0` y la placa `heltec_wifi_lora_32_V3` (ESP32-S3, 8 MB) con `-D WIRELESS_PAPER`. Es la configuración que documenta heltec-eink-modules: la plataforma no trae una placa «Wireless Paper», y el macro elige los pines de esta placa y el deep sleep del LoRa y del panel. Librerías: `heltec-eink-modules@~4.6.0` (resuelta 4.6.0) y `ArduinoJson@^7.2.0` (resuelta 7.4.3).
 
-/* ---------- Ensure WiFi connection ---------- */
-void ensureWiFi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+## Energía
 
-  WiFi.disconnect(true);
-  delay(200);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+Antes, el `loop` hacía `delay(120000)` con la radio encendida. Ahora, después de dibujar, el firmware llama a `Platform::prepareToSleep()` (apaga el panel y deja el SX1262 dormido; la librería apunta a unos 18 µA **con batería**) y `esp_deep_sleep_start()` con despertar por timer a los **120 s**. El ciclo sigue siendo unos 2 minutos entre refrescos: el tiempo despierto (Wi-Fi, NTP, HTTP y el refresco completo del e-ink) se suma igual que antes se sumaba al `delay`.
 
-  unsigned long t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) {
-    delay(250);
-  }
-}
+Por USB el LED naranja de la placa sigue encendido; los 18 µA no se ven ahí. El refresco completo del e-ink sigue gastando un pico corto de corriente. Lo que alarga la batería es tener la radio apagada entre medias.
 
-/* ---------- NTP time sync ---------- */
-bool syncTimeOnce(uint32_t timeoutMs = 15000) {
-  configTime(GMT_OFFSET_SEC, DST_OFFSET_SEC, "pool.ntp.org", "time.nist.gov");
+El precio, el porcentaje y la hora del último acierto viven en memoria RTC (`RTC_DATA_ATTR`). Un corte de alimentación los borra; un deep sleep no. El reloj se reintenta por NTP en cada despertar (`pool.ntp.org` y `time.nist.gov`). Si el NTP falla, se estima la hora con el contador RTC a partir del último sincronismo.
 
-  unsigned long t0 = millis();
-  while (millis() - t0 < timeoutMs) {
-    if (time(nullptr) > 1700000000) return true;
-    delay(200);
-  }
-  return false;
-}
+## TLS
 
-/* ---------- Get local date & time ---------- */
-bool getLocalDateTime(String& hhmmOut, String& ddmmyyyyOut) {
-  time_t now = time(nullptr);
-  if (now < 1700000000) return false;
+Las peticiones usan el almacén de `btc_usd_ticker/certs.h` (no `setInsecure()` de entrada):
 
-  struct tm t;
-  localtime_r(&now, &t);
+| Ancla | Para qué | Tipo | Vence |
+| --- | --- | --- | --- |
+| Amazon Root CA 1 | `data-api.binance.vision` | RSA 2048 | 2038-01-17 |
+| GTS Root R4 | Coinbase | ECDSA P-384 | 2036-06-22 |
+| WE1 (Google Trust Services) | emisor directo de Coinbase, por si el root P-384 no entra en el build | ECDSA P-256 | 2029-02-20 |
+| ISRG Root X1 | CoinGecko, cadena cruzada | RSA 4096 | 2035-06-04 |
+| ISRG Root YE | CoinGecko, jerarquía Let's Encrypt YE | ECDSA P-384 | 2045-09-02 |
 
-  char b1[8];
-  char b2[16];
-  strftime(b1, sizeof(b1), "%H:%M", &t);
-  strftime(b2, sizeof(b2), "%d/%m/%Y", &t);
+Son anclas, no el certificado de hoja (ese rota solo cada pocos meses). Si un host cambia de CA, o antes del vencimiento:
 
-  hhmmOut = b1;
-  ddmmyyyyOut = b2;
-  return true;
-}
+```bash
+openssl s_client -showcerts -servername HOST -connect HOST:443 </dev/null
+openssl x509 -in hoja.pem -noout -issuer -dates
+```
 
-/* ---------- UI helpers ---------- */
-int textW(const String& s) {
-  int16_t x1, y1; uint16_t w, h;
-  display.getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
-  return (int)w;
-}
+Descargar la raíz nueva del sitio de la CA, reemplazar el PEM en `certs.h` y volver a flashear. No pegar el certificado de hoja.
 
-int baselineCenteredY(const String& s, int top, int height) {
-  int16_t x1, y1; uint16_t w, h;
-  display.getTextBounds(s, 0, 0, &x1, &y1, &w, &h);
-  return top + (height - (int)h) / 2 - y1;
-}
+Si el handshake verificado no conecta (CA rotada, reloj muy desviado), hay **un** reintento sin verificar. Si ese sale bien, la línea de estado lleva `(TLS)` para que se vea que el certificado no se comprobó.
 
-/* ---------- Chevron trend indicator ---------- */
-void drawChevronBadge(int cx, int cy, bool up) {
-  const int w = 14;
-  const int h = 8;
-  const int thick = 2;
+## Fuentes de precio
 
-  for (int t = 0; t < thick; t++) {
-    int o = t;
-    if (up) {
-      display.drawLine(cx - w/2, cy + h/2 - o, cx, cy - h/2 - o, BLACK);
-      display.drawLine(cx,       cy - h/2 - o, cx + w/2, cy + h/2 - o, BLACK);
-    } else {
-      display.drawLine(cx - w/2, cy - h/2 + o, cx, cy + h/2 + o, BLACK);
-      display.drawLine(cx,       cy + h/2 + o, cx + w/2, cy - h/2 + o, BLACK);
-    }
-  }
-}
+1. **Binance** `GET /api/v3/ticker/24hr?symbol=BTCUSDT` en `data-api.binance.vision`. Precio y variación 24 h. Etiqueta: `Binance BTCUSDT`.
+2. **Coinbase Exchange** `GET /products/BTC-USD/stats`. Precio = último trade; variación = `(last-open)/open`. Etiqueta: `Coinbase BTC-USD`.
+3. **CoinGecko** `simple/price` de `bitcoin` en `usd` con `usd_24h_change`. Etiqueta: `CoinGecko USD`.
 
-/* ---------- Main dashboard drawing ---------- */
-void drawDashboard() {
-  display.clearMemory();
-  display.setRotation(1);
+No hace falta API key. El JSON se parsea con ArduinoJson.
 
-  const int W = display.width();
-  const int H = display.height();
+## Licencia
 
-  display.fillRect(0, 0, W, H, WHITE);
+MIT. Ver [LICENSE](LICENSE).
 
-  const int SAFE_L = 26;
-  const int SAFE_R = 18;
-  const int HEADER_H = 30;
-  const int FOOTER_H = 24;
+## English
 
-  // Header
-  display.fillRect(0, 0, W, HEADER_H, BLACK);
-  display.setTextColor(WHITE);
-  display.setTextSize(2);
-  display.setCursor(SAFE_L, baselineCenteredY("BTC/USD", 0, HEADER_H));
-  display.print("BTC/USD");
+Bitcoin price on a Heltec Wireless Paper V1.2 (ESP32-S3, 250×122 e-ink). Every cycle the board fetches a price, redraws, and deep-sleeps for 2 minutes via `Platform::prepareToSleep()` and a timer wakeup. The e-ink image stays. The last price is kept in RTC memory and, on failure, the status line shows `sin Wi-Fi`, an HTTP code, or `dato de HH:MM`.
 
-  display.setTextSize(1);
-  display.setCursor(W - SAFE_R - textW(lastTime), 6);
-  display.print(lastTime);
-  display.setCursor(W - SAFE_R - textW(lastDate), 18);
-  display.print(lastDate);
+Primary source is **Binance BTCUSDT** (Tether, not USD), labeled on screen. Fallbacks: Coinbase Exchange BTC-USD, then CoinGecko USD. Timezone is UTC-3. TLS uses the CA bundle in `btc_usd_ticker/certs.h`, with one unverified retry marked `(TLS)`.
 
-  // Footer
-  display.fillRect(0, H - FOOTER_H, W, FOOTER_H, BLACK);
-  display.setCursor((W - textW("Don't trust, verify")) / 2,
-                    baselineCenteredY("Don't trust, verify", H - FOOTER_H, FOOTER_H));
-  display.print("Don't trust, verify");
+Copy `btc_usd_ticker/secrets.example.h` to `secrets.h` and fill in Wi-Fi. Arduino IDE: add the Heltec board URL below, install **Heltec ESP32 Series Dev-boards**, select **Heltec Wireless Paper**, install heltec-eink-modules 4.6.x and ArduinoJson 7.x, open `btc_usd_ticker/btc_usd_ticker.ino`. PlatformIO from this repo: `pio run -e wireless-paper` (board `heltec_wifi_lora_32_V3`, `-D WIRELESS_PAPER`).
 
-  // Center content
-  int centerTop = HEADER_H + 6;
-  int centerBottom = H - FOOTER_H - 6;
-  int availH = centerBottom - centerTop;
+Board manager URL:
 
-  String priceStr = isnan(lastPrice) ? "$--" : ("$" + String((long)lastPrice));
-  String pctStr   = isnan(lastPct) ? "--.--%" :
-                    ((lastPct >= 0 ? "+" : "") + String(lastPct, 2) + "%");
-
-  display.setTextColor(BLACK);
-  display.setTextSize(4);
-
-  int16_t px1, py1; uint16_t pw, ph;
-  display.getTextBounds(priceStr, 0, 0, &px1, &py1, &pw, &ph);
-
-  int priceY = centerTop + (availH - ph) / 2 - py1;
-  display.setCursor(SAFE_L, priceY);
-  display.print(priceStr);
-
-  display.setTextSize(1);
-  int pctX = W - SAFE_R - textW(pctStr);
-  int pctY = priceY + 20;
-  display.setCursor(pctX, pctY);
-  display.print(pctStr);
-
-  if (!isnan(lastPct)) {
-    drawChevronBadge(pctX + textW(pctStr) / 2, pctY - 10, lastPct >= 0);
-  }
-
-  display.update();
-}
-
-/* ---------- Setup ---------- */
-void setup() {
-  Serial.begin(115200);
-
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-
-  ensureWiFi();
-  syncTimeOnce();
-
-  float p, c;
-  int code;
-  if (fetchBTC(p, c, code)) {
-    lastPrice = p;
-    lastPct = c;
-  }
-
-  getLocalDateTime(lastTime, lastDate);
-  drawDashboard();
-}
-
-/* ---------- Loop ---------- */
-void loop() {
-  delay(120000); // Refresh every 2 minutes
-
-  ensureWiFi();
-
-  float p, c;
-  int code;
-  if (fetchBTC(p, c, code)) {
-    lastPrice = p;
-    lastPct = c;
-    getLocalDateTime(lastTime, lastDate);
-  }
-
-  drawDashboard();
-}
+`https://github.com/Heltec-Aaron-Lee/WiFi_Kit_series/releases/latest/download/package_heltec_esp32_index.json`
